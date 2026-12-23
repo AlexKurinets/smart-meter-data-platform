@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consumer
+  namespace: meters
+  labels: {app: consumer}
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: consumer}
+  strategy:
+    rollingUpdate: {maxUnavailable: 1, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: consumer}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9101"
+    spec:
+      serviceAccountName: consumer
+      terminationGracePeriodSeconds: 30   # SIGTERM finishes the batch in hand, then leaves the group
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: consumer}
+      containers:
+        - name: consumer
+          image: meterplat:latest
+          args: ["meterctl", "ingest", "consume"]
+          envFrom:
+            - configMapRef: {name: meter-config}
+            - secretRef: {name: meter-ingest-env}
+          ports:
+            - {name: metrics, containerPort: 9101}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: consumer
+  namespace: meters
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: consumer}

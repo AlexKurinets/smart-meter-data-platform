@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: meter-config
+  namespace: meters
+data:
+  METER_TOPIC: meter-blocks
+  METER_TOPIC_PARTITIONS: "24"
+  METER_CONSUMER_GROUP: meter-ingest
+  METER_TZ_NAME: America/Chicago
+  METER_HOT_DAYS: "400"
+  METER_AHEAD_DAYS: "14"
+  METER_CREW_CAPACITY: "50"
+  METER_RANDOM_SLOTS: "10"
+  METER_LAKE_DIR: /lake
+  METER_BACKUP_DIR: /backups

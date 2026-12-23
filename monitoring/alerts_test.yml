@@ -1,0 +1,117 @@
+# promtool test rules monitoring/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: ingest stalls only when messages wait and nothing merges
+    interval: 1m
+    input_series:
+      - series: 'meter_ingest_lag_messages{partition="0"}'
+        values: '500x30'
+      - series: 'meter_ingest_blocks_total{result="accepted", instance="c1"}'
+        values: '100+50x10 600x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MeterIngestStalled
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: MeterIngestStalled
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "Messages are waiting and nothing has been merged for 10 minutes"
+              runbook: "Check consumer logs for database errors; the batch is redelivered once the cause is fixed."
+
+  - name: an idle topic with no lag is not a stall
+    interval: 1m
+    input_series:
+      - series: 'meter_ingest_lag_messages{partition="0"}'
+        values: '0x30'
+      - series: 'meter_ingest_blocks_total{result="accepted", instance="c1"}'
+        values: '600x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MeterIngestStalled
+        exp_alerts: []
+
+  - name: partition runway
+    interval: 1m
+    input_series:
+      - series: 'meter_partitions_runway_days'
+        values: '14x5 2x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MeterPartitionRunwayLow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MeterPartitionRunwayLow
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "Only 2 days of partitions ahead; readings with no partition are rejected"
+              runbook: "meterctl partitions maintain"
+
+  - name: a daily job that stopped running alerts after 26 hours
+    interval: 1h
+    input_series:
+      # last success stays at t=0 while time moves on
+      - series: 'meter_job_last_success_timestamp_seconds{job="daily"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: MeterDailyJobMissed
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: MeterDailyJobMissed
+        exp_alerts:
+          - exp_labels: {severity: ticket, job: daily}
+            exp_annotations:
+              summary: "No successful daily run in 26 hours"
+
+  - name: dead-letter share over 1 percent
+    interval: 1m
+    input_series:
+      - series: 'meter_ingest_blocks_total{result="accepted", instance="c1"}'
+        values: '0+100x90'
+      - series: 'meter_ingest_blocks_total{result="dead_letter", instance="c1"}'
+        values: '0+3x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: MeterDeadLetterRate
+        exp_alerts:
+          - exp_labels: {severity: warn}
+            exp_annotations:
+              summary: "Over 1% of blocks dead-lettered in the last hour; usually a head-end format change"
+
+  - name: restore drill mismatch pages at once
+    interval: 1m
+    input_series:
+      - series: 'meter_drill_mismatches'
+        values: '0 0 2'
+      - series: 'meter_drill_last_success_timestamp_seconds'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MeterRestoreDrillMismatch
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "The last restore drill found 2 tables that differ from the source"
+
+  - name: billing completeness below 99.5 percent for an hour
+    interval: 1m
+    input_series:
+      - series: 'meter_billing_completeness_ratio'
+        values: '0.999x10 0.99x80'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MeterBillingIncomplete
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: MeterBillingIncomplete
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Only 99% of yesterday's meter-days are billable"

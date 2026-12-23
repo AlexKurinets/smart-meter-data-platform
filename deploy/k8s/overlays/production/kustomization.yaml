@@ -1,0 +1,26 @@
+# The *-env Secrets are synced from Secrets Manager by the cluster's secrets operator; each holds
+# only that workload's database URL and the MSK bootstrap address.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: meterplat
+    newName: 111111111111.dkr.ecr.us-east-2.amazonaws.com/meterplat
+    newTag: "1.0.0"
+patches:
+  - target: {kind: ServiceAccount, name: consumer}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {eks.amazonaws.com/role-arn: "arn:aws:iam::111111111111:role/meters-production-consumer"}
+  - target: {kind: ServiceAccount, name: jobs}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {eks.amazonaws.com/role-arn: "arn:aws:iam::111111111111:role/meters-production-jobs"}
+  - target: {kind: ServiceAccount, name: api}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {eks.amazonaws.com/role-arn: "arn:aws:iam::111111111111:role/meters-production-api"}

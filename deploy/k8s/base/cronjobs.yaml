@@ -1,0 +1,232 @@
+# Scheduled jobs. concurrencyPolicy Forbid plus the advisory lock each job takes means two
+# runs never overlap, even when a run is slow or a node is lost mid-run.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: partitions
+  namespace: meters
+spec:
+  schedule: "17 * * * *"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels: {app: jobs, job: partitions}
+        spec:
+          serviceAccountName: jobs
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: partitions
+              image: meterplat:latest
+              args: ["meterctl", "partitions", "maintain"]
+              envFrom:
+                - configMapRef: {name: meter-config}
+                - secretRef: {name: meter-jobs-env}
+              resources:
+                requests: {cpu: 500m, memory: 1Gi}
+                limits: {memory: 2Gi}
+              volumeMounts:
+                - {name: scratch, mountPath: /backups}
+                - {name: lake-cache, mountPath: /lake}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - {name: scratch, emptyDir: {sizeLimit: 20Gi}}
+            - {name: lake-cache, emptyDir: {sizeLimit: 20Gi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily
+  namespace: meters
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels: {app: jobs, job: daily}
+        spec:
+          serviceAccountName: jobs
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: daily
+              image: meterplat:latest
+              args: ["meterctl", "daily"]
+              envFrom:
+                - configMapRef: {name: meter-config}
+                - secretRef: {name: meter-jobs-env}
+              resources:
+                requests: {cpu: 500m, memory: 1Gi}
+                limits: {memory: 2Gi}
+              volumeMounts:
+                - {name: scratch, mountPath: /backups}
+                - {name: lake-cache, mountPath: /lake}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - {name: scratch, emptyDir: {sizeLimit: 20Gi}}
+            - {name: lake-cache, emptyDir: {sizeLimit: 20Gi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: archive
+  namespace: meters
+spec:
+  schedule: "30 3 * * *"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 10800
+      template:
+        metadata:
+          labels: {app: jobs, job: archive}
+        spec:
+          serviceAccountName: jobs
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: archive
+              image: meterplat:latest
+              args: ["meterctl", "archive"]
+              envFrom:
+                - configMapRef: {name: meter-config}
+                - secretRef: {name: meter-jobs-env}
+              resources:
+                requests: {cpu: 500m, memory: 1Gi}
+                limits: {memory: 2Gi}
+              volumeMounts:
+                - {name: scratch, mountPath: /backups}
+                - {name: lake-cache, mountPath: /lake}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - {name: scratch, emptyDir: {sizeLimit: 20Gi}}
+            - {name: lake-cache, emptyDir: {sizeLimit: 20Gi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-drill
+  namespace: meters
+spec:
+  schedule: "0 4 * * 0"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels: {app: jobs, job: restore-drill}
+        spec:
+          serviceAccountName: jobs
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: restore-drill
+              image: meterplat:latest
+              args: ["meterctl", "drill"]
+              envFrom:
+                - configMapRef: {name: meter-config}
+                - secretRef: {name: meter-jobs-env}
+              resources:
+                requests: {cpu: 500m, memory: 1Gi}
+                limits: {memory: 2Gi}
+              volumeMounts:
+                - {name: scratch, mountPath: /backups}
+                - {name: lake-cache, mountPath: /lake}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - {name: scratch, emptyDir: {sizeLimit: 20Gi}}
+            - {name: lake-cache, emptyDir: {sizeLimit: 20Gi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fault-dispatch
+  namespace: meters
+spec:
+  schedule: "0 6 * * 1"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels: {app: jobs, job: fault-dispatch}
+        spec:
+          serviceAccountName: jobs
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: fault-dispatch
+              image: meterplat:latest
+              args: ["sh", "-c", "meterctl faults train && meterctl faults dispatch"]
+              envFrom:
+                - configMapRef: {name: meter-config}
+                - secretRef: {name: meter-jobs-env}
+              resources:
+                requests: {cpu: 500m, memory: 1Gi}
+                limits: {memory: 2Gi}
+              volumeMounts:
+                - {name: scratch, mountPath: /backups}
+                - {name: lake-cache, mountPath: /lake}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - {name: scratch, emptyDir: {sizeLimit: 20Gi}}
+            - {name: lake-cache, emptyDir: {sizeLimit: 20Gi}}

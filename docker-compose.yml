@@ -1,0 +1,122 @@
+name: meters
+
+# Local stand-ins: Redpanda for MSK (same Kafka protocol), a volume for the S3 lake, plain
+# environment variables for Secrets Manager. The passwords below are for this stack only.
+x-app-env: &app-env
+  METER_OWNER_URL: postgresql://meter_owner:owner-dev@postgres:5432/meters
+  METER_INGEST_URL: postgresql://meter_ingest:ingest-dev@postgres:5432/meters
+  METER_READER_URL: postgresql://meter_reader:reader-dev@postgres:5432/meters
+  METER_KAFKA_BOOTSTRAP: redpanda:9092
+  METER_LAKE_DIR: /lake
+  METER_BACKUP_DIR: /backups
+  METER_SIM_METERS: ${METER_SIM_METERS:-800}
+  METER_SIM_DAYS: ${METER_SIM_DAYS:-84}
+  METER_HOT_DAYS: ${METER_HOT_DAYS:-70}
+  METER_CREW_CAPACITY: ${METER_CREW_CAPACITY:-20}
+  METER_RANDOM_SLOTS: ${METER_RANDOM_SLOTS:-12}
+  METER_TOPIC_PARTITIONS: ${METER_TOPIC_PARTITIONS:-6}
+
+x-app: &app
+  build: .
+  image: meterplat:dev
+  environment: *app-env
+  volumes:
+    - lake:/lake
+    - backups:/backups
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres-dev
+      POSTGRES_DB: meters
+    command: >
+      postgres -c shared_preload_libraries=pg_stat_statements -c shared_buffers=512MB
+      -c max_wal_size=4GB -c checkpoint_timeout=15min -c log_min_duration_statement=2000
+    ports: ["${METER_PG_PORT:-5632}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d meters"]
+      interval: 3s
+      retries: 40
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.6
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${METER_KAFKA_PORT:-19192}
+    ports: ["${METER_KAFKA_PORT:-19192}:19092"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 3s
+      retries: 40
+
+  migrate:
+    <<: *app
+    command: ["sh", "-c", "meterctl db init && meterctl topic create && meterctl sim world"]
+    environment:
+      <<: *app-env
+      METER_ADMIN_URL: postgresql://postgres:postgres-dev@postgres:5432/meters
+    depends_on:
+      postgres: {condition: service_healthy}
+      redpanda: {condition: service_healthy}
+    restart: "no"
+
+  consumer:
+    <<: *app
+    command: ["meterctl", "ingest", "consume"]
+    deploy:
+      replicas: 2
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9101/metrics', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  api:
+    <<: *app
+    command: ["uvicorn", "meterplat.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["${METER_API_PORT:-8350}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  scheduler:
+    <<: *app
+    command: ["meterctl", "schedule", "--interval", "300"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.enable-lifecycle"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["${METER_PROM_PORT:-9350}:9090"]
+    depends_on:
+      api: {condition: service_healthy}
+
+  # One-off commands against the running stack: docker compose run --rm jobs meterctl <command>
+  jobs:
+    <<: *app
+    profiles: ["tools"]
+    command: ["meterctl", "--help"]
+
+volumes:
+  pgdata:
+  lake:
+  backups:

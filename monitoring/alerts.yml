@@ -1,0 +1,78 @@
+# Alerts fire on symptoms someone has to act on. CPU and disk belong on dashboards.
+groups:
+  - name: meter-ingest
+    rules:
+      - alert: MeterIngestStalled
+        expr: sum(meter_ingest_lag_messages) > 0 and sum(increase(meter_ingest_blocks_total[10m])) == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Messages are waiting and nothing has been merged for 10 minutes"
+          runbook: "Check consumer logs for database errors; the batch is redelivered once the cause is fixed."
+      - alert: MeterIngestLagHigh
+        expr: sum(meter_ingest_lag_messages) > 20000
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: "Consumers are {{ $value }} messages behind (about 15 minutes of production traffic)"
+      - alert: MeterConsumerDown
+        expr: count(up{job="meter-consumer"} == 1) < 2 or absent(up{job="meter-consumer"} == 1)
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: "Fewer than two consumers are being scraped"
+      - alert: MeterDeadLetterRate
+        expr: >
+          sum(increase(meter_ingest_blocks_total{result="dead_letter"}[1h]))
+            / sum(increase(meter_ingest_blocks_total[1h])) > 0.01
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: "Over 1% of blocks dead-lettered in the last hour; usually a head-end format change"
+
+  - name: meter-database
+    rules:
+      - alert: MeterPartitionRunwayLow
+        expr: meter_partitions_runway_days < 3
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "Only {{ $value }} days of partitions ahead; readings with no partition are rejected"
+          runbook: "meterctl partitions maintain"
+      - alert: MeterExporterCannotReadDatabase
+        expr: meter_exporter_db_up == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "The exporter can't query Postgres"
+
+  - name: meter-jobs
+    rules:
+      - alert: MeterDailyJobMissed
+        expr: time() - meter_job_last_success_timestamp_seconds{job="daily"} > 26 * 3600
+        labels: {severity: ticket}
+        annotations:
+          summary: "No successful daily run in 26 hours"
+      - alert: MeterJobFailed
+        expr: meter_job_last_run_failed == 1
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "The last {{ $labels.job }} run failed"
+      - alert: MeterBillingIncomplete
+        expr: meter_billing_completeness_ratio < 0.995
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of yesterday's meter-days are billable"
+      - alert: MeterRestoreDrillStale
+        expr: time() - meter_drill_last_success_timestamp_seconds > 8 * 86400 or absent(meter_drill_last_success_timestamp_seconds)
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "No successful restore drill in 8 days"
+      - alert: MeterRestoreDrillMismatch
+        expr: meter_drill_mismatches > 0
+        labels: {severity: page}
+        annotations:
+          summary: "The last restore drill found {{ $value }} tables that differ from the source"
